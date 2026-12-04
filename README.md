@@ -45,7 +45,7 @@ A real-time, multi-room chat application built with **React**, **Socket.io**, an
 | Uploads | `multer` |
 | Rate limiting | `express-rate-limit` for HTTP + a custom per-user sliding-window limiter (`server/rateLimiter.js`) for socket events |
 | Testing | Vitest, React Testing Library |
-| CI | GitHub Actions (lint, test, build on every push/PR to `main`) |
+| CI | GitHub Actions (lint, dependency audit, tests with a coverage minimum, build on every push/PR to `main`) |
 
 ## Project structure
 
@@ -59,7 +59,11 @@ src/
   components/__tests__/     Chat component tests
 
 server/
-  index.js          Express + Socket.io server
+  index.js          Start-up only: reads the environment, creates the server and listens on PORT
+  chatServer.js     Wires store, Express app and Socket.io together without opening a port (tests use it too)
+  app.js            Express app: security headers, register/login/upload routes, error handlers
+  sockets.js        Socket.io authentication and every chat event (rooms, messages, reactions, typing, presence)
+  store.js          Rooms, messages and the upload registry, and the rules for changing them
   users.js          Registration/login, password hashing, JWT helpers
   users.json         User store (created at runtime, not committed)
   rooms.js          Room list persistence
@@ -76,7 +80,8 @@ server/
   validation.js     Shared input validation (username, password, room, message, image path)
   errors.js         UserError: the only kind of error whose message is shown to the client
   paths.js          Where data files and uploads live (the repository, or DATA_DIR), independent of the working directory
-  __tests__/        Server-side unit and integration tests (the integration tests start the real server)
+  __tests__/        Server-side unit and integration tests (see "Tests" below)
+  __tests__/helpers/  serverProcess.js starts the server as a separate process, chatServer.js starts it inside the test
 
 uploads/             Uploaded images (not committed)
 ```
@@ -122,13 +127,18 @@ npm run dev
 ### Tests
 
 ```bash
-npm test           # run once
-npm run test:watch # watch mode
+npm test                # run once
+npm run test:watch      # watch mode
+npm run test:coverage   # run once and measure coverage (HTML report in coverage/)
 ```
 
 Covers server-side auth/validation/persistence logic (`server/__tests__/`) and client-side login/register/chat/room behavior (`src/__tests__/`, `src/components/__tests__/`), using [Vitest](https://vitest.dev/) and [React Testing Library](https://testing-library.com/react). `server/__tests__/hardening.integration.test.js` starts the real server as a child process and checks that malformed client messages cannot crash it, that uploads cannot be claimed by other users, and that concurrent registrations are all saved. `server/__tests__/httpHardening.integration.test.js` checks the security headers, that errors never expose stack traces or file paths, and that the server keeps its files in `DATA_DIR` whatever directory it was started from. The integration tests always start the server from an empty working directory and a temporary `DATA_DIR`, so they never touch your real `server/*.json` files.
 
-Lint, an audit of the production dependencies (`npm audit --omit=dev --audit-level=high`), tests, and build run automatically on every push and pull request to `main` via GitHub Actions (see `.github/workflows/ci.yml`, tested against Node 20.x and 22.x). Dependabot opens weekly update PRs.
+The server is tested in two ways. `server/__tests__/app.integration.test.js` and `sockets.integration.test.js` start the real Express and Socket.io server **inside the test process** on a random port and exercise every route and chat event (authentication, rooms, presence, typing, sending, editing, deleting, reactions, rate limits, uploads, error responses); `store.test.js` covers the data rules. Because that code runs in the test process, it is measured by coverage. The tests described above that start the server as a **separate process** check what only a real process can show (crashes, start-up, working directory) and do not count towards coverage. Every test uses a temporary `DATA_DIR`, so none of them touches your real `server/*.json` files.
+
+`npm run test:coverage` fails if the server code (`server/**`) falls below 90 % of statements, lines and functions or 85 % of branches (about 96 % today; the start-up file `index.js` is only run by the separate-process tests). The client is measured too but has no minimum.
+
+Lint, an audit of the production dependencies (`npm audit --omit=dev --audit-level=high`), tests with the coverage check, and build run automatically on every push and pull request to `main` via GitHub Actions (see `.github/workflows/ci.yml`, tested against Node 20.x and 22.x). Dependabot opens weekly update PRs.
 
 ## Usage
 
@@ -161,4 +171,5 @@ Lint, an audit of the production dependencies (`npm audit --omit=dev --audit-lev
 - JWTs cannot be revoked server-side; logging out only discards the token on the client, it stays valid until it expires (7 days)
 - Chat history, rooms, and user accounts are stored as JSON files on disk rather than in a real database — this survives a server restart but won't hold up under concurrent writes at higher traffic
 - Rooms cannot be deleted, and there is no per-room access control or moderation. Rooms created before the per-user quota existed (such as `general`) have no owner and count toward nobody's quota
+- `package.json` overrides the `ws` version used by `engine.io-client` (a dependency of `socket.io-client`), because its latest release still pins a `ws` version with a known denial-of-service advisory. Remove the `overrides` block once `engine.io-client` depends on `ws` 8.22.3 or newer
 - The rate limits are kept in memory, so they reset when the server restarts and would not be shared between several server processes

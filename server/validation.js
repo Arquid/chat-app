@@ -4,7 +4,7 @@ export const ROOM_NAME_REGEX = /^[a-zA-Z0-9_-]{2,30}$/;
 export const MAX_TEXT_LENGTH = 2000;
 
 // The only image reference the server ever hands out is
-// /uploads/<uuid>.<ext> (see the multer storage in index.js). Anything else a
+// /uploads/<uuid>.<ext> (see the multer storage in app.js). Anything else a
 // client puts in a message's `image` field is not an upload of ours.
 export const IMAGE_PATH_REGEX = /^\/uploads\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:png|jpg|webp))$/;
 
